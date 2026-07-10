@@ -552,6 +552,22 @@ pub fn activate_license(key: String) -> Result<(), String> {
     crate::license::activate(&key)
 }
 
+/// The UI reports its uncaught errors here so frontend and backend failures
+/// land in the same error.log a technician reads. Truncated defensively —
+/// this is reachable from the webview.
+#[tauri::command]
+pub fn log_frontend_error(context: String, mut detail: String) {
+    if detail.len() > 4000 {
+        // truncate() panics off a char boundary; back up to a safe one.
+        let mut end = 4000;
+        while !detail.is_char_boundary(end) {
+            end -= 1;
+        }
+        detail.truncate(end);
+    }
+    crate::crash::log_error(&format!("FRONTEND {context}"), &detail);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
