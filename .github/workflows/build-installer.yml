@@ -1,0 +1,63 @@
+# Builds the fully-offline Windows installer on a GitHub-hosted Windows runner
+# and uploads the USB-ready dist-ship folder as a downloadable artifact.
+#
+# Trigger it from the GitHub UI: Actions → "Build Windows installer" →
+# "Run workflow" (or push a v* tag). When it finishes, download the
+# "clinic-installer" artifact from the run page, unzip it onto the USB drive.
+#
+# The runner reuses build-installer.ps1, so CI and a local Windows build
+# produce the identical ship folder — including the >100 MB check that proves
+# the WebView2 offline runtime really got embedded.
+
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clinic/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clinic/src-tauri
+
+      # SQLCipher's vendored OpenSSL needs NASM at build time. Strawberry Perl
+      # and the MSVC toolchain are already on the windows-latest image.
+      - name: Install NASM
+        run: |
+          choco install nasm -y
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\NASM"
+
+      # Debug-profile tests first: cheaper than the release build and this is
+      # the only place the Windows-only code paths (crash dialog, registry,
+      # backup drive detection) get compiled and exercised automatically.
+      - name: Rust tests
+        run: cargo test --locked
+        working-directory: clinic/src-tauri
+
+      - name: Build and stage installer
+        run: .\build-installer.ps1
+
+      - name: Frontend tests
+        run: npx vitest run
+        working-directory: clinic
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clinic-installer
+          path: dist-ship/
+          if-no-files-found: error

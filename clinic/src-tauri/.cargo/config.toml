@@ -1,0 +1,5 @@
+# Statically link the MSVC C runtime so the shipped exe runs on a bare Windows
+# install without the Visual C++ Redistributable. Target machines are offline;
+# nothing can be downloaded at install time.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
