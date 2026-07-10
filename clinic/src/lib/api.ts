@@ -157,3 +157,9 @@ export type LicenseStatus =
 export const getDeviceId = () => invoke<string>("get_device_id");
 export const getLicenseStatus = () => invoke<LicenseStatus>("get_license_status");
 export const activateLicense = (key: string) => invoke<void>("activate_license", { key });
+
+// --- diagnostics ---
+// Ships uncaught UI errors to the backend's error.log. Must never throw or
+// reject itself — it runs inside error handlers.
+export const logFrontendError = (context: string, detail: string) =>
+  invoke<void>("log_frontend_error", { context, detail }).catch(() => {});
