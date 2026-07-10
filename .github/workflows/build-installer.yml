@@ -15,6 +15,10 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+  # Also build on PRs: the only place the Windows-only Rust code gets
+  # compiled and tested before merge (repo is public, so runners are free).
+  pull_request:
+    branches: [main]
 
 jobs:
   build:
