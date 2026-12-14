@@ -338,6 +338,58 @@ mod tests {
     const TEST_KEY: [u8; 32] = [9u8; 32];
 
     #[test]
+    fn export_then_restore_round_trip_and_snapshots_current_data() {
+        use crate::patient::{create, PatientInput};
+        let p = |first: &str, phone: &str| PatientInput {
+            first_name: first.into(),
+            father_name: "Gebre".into(),
+            grandfather_name: "Lemma".into(),
+            sex: "Female".into(),
+            phone: phone.into(),
+            dob: None,
+            age: Some(30),
+            address: None,
+            city: None,
+        };
+        let count = |db: &Path, key: &[u8; 32]| -> i64 {
+            crate::db::open(db, key)
+                .unwrap()
+                .query_row("SELECT count(*) FROM patients", [], |r| r.get(0))
+                .unwrap()
+        };
+
+        let base = std::env::temp_dir().join(format!("clinic_restore_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let (auth, db) = (data.join("auth.json"), data.join("clinic.db"));
+        let (_, key) = crate::auth::AuthStore::initialize(&auth, "admin", "pass1234").unwrap();
+
+        let mut conn = crate::db::open(&db, &key).unwrap();
+        create(&mut conn, &p("Sara", "0911111111"), "t").unwrap();
+        create(&mut conn, &p("Hana", "0922222222"), "t").unwrap();
+        let backup = base.join("usb_backup");
+        export_to(&conn, &auth, &backup).unwrap();
+
+        // Data changes after the backup was taken.
+        create(&mut conn, &p("Meron", "0933333333"), "t").unwrap();
+        drop(conn);
+
+        assert!(restore_preview(&backup, "admin", "wrong-password").is_err());
+        assert_eq!(restore_preview(&backup, "admin", "pass1234").unwrap(), 2);
+        restore_apply(&backup, &data, &db, &auth, "admin", "pass1234").unwrap();
+
+        assert_eq!(count(&db, &key), 2, "live data is back to the backup");
+        let snap = fs::read_dir(&data)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("pre_restore_"))
+            .expect("pre-restore snapshot exists");
+        assert_eq!(count(&snap.join("clinic.db"), &key), 3, "snapshot keeps the replaced data");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn write_set_creates_db_and_daily_snapshot() {
         let conn = crate::db::open_in_memory(&TEST_KEY).unwrap();
         let base = std::env::temp_dir().join(format!("clinic_bkp_{}", std::process::id()));
