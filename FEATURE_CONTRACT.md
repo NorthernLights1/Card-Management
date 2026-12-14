@@ -82,8 +82,8 @@ compute from the EC DOB the same way.
   full database, not just loaded pages). **Full-name search:** a query of 2–3 words
   is read as `First Father Grandfather`, in that order; each word prefix-matches its own
   name part (`Sara Ge` → Sara, father Gebre…), case-insensitive. Single-word queries keep
-  matching any name part, phone, or card number. Search shows at most **100 matches**;
-  when there are more, the screen says so and asks staff to keep typing to narrow down
+  matching any name part, phone, or card number. Search results load **100 at a time
+  with the same infinite scroll** as the full list, so staff can scroll to the last match
   (never a silent cut-off). The card number is shown prominently on every row
   to support the reverse-lookup use-case.
 - **6.2 Register:** validated form; card number auto-assigned. **Duplicate warning** if

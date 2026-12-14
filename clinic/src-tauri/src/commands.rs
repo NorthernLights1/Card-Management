@@ -327,11 +327,15 @@ pub fn list_patients_page(
 }
 
 #[tauri::command]
-pub fn search_patients(state: State<AppState>, query: String) -> Result<Vec<Patient>, String> {
+pub fn search_patients(
+    state: State<AppState>,
+    query: String,
+    offset: usize,
+) -> Result<Vec<Patient>, String> {
     require_active_license(&state)?;
     let guard = state.active.lock().unwrap();
     let active = guard.as_ref().ok_or("Not logged in")?;
-    patient::search(&active.conn, &query)
+    patient::search_page(&active.conn, &query, offset)
 }
 
 #[tauri::command]

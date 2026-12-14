@@ -80,8 +80,9 @@ export type PatientPage = { patients: Patient[]; total: number };
 export const listPatientsPage = (offset: number, limit: number) =>
   invoke<PatientPage>("list_patients_page", { offset, limit });
 
-export const searchPatients = (query: string) =>
-  invoke<Patient[]>("search_patients", { query });
+// Returns up to 101 rows from `offset`; a 101st row means another page exists.
+export const searchPatients = (query: string, offset = 0) =>
+  invoke<Patient[]>("search_patients", { query, offset });
 
 export const getPatient = (id: number) =>
   invoke<Patient | null>("get_patient", { id });
