@@ -40,6 +40,23 @@ jobs:
         run: cargo test --lib
         working-directory: clinic/src-tauri
 
+      - name: Test pre-upgrade backup script
+        shell: pwsh
+        working-directory: .
+        run: |
+          $data = Join-Path $env:APPDATA 'com.clinic.cardmanagement'
+          New-Item -ItemType Directory -Force -Path (Join-Path $data 'backups') | Out-Null
+          'db' | Set-Content (Join-Path $data 'clinic.db'); '{}' | Set-Content (Join-Path $data 'auth.json')
+          'log' | Set-Content (Join-Path $data 'backups\audit.log')
+          New-Item -Force -Path 'HKCU:\Software\ClinicApp' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/windows/pre-upgrade-backup.ps1 -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "script exited $LASTEXITCODE" }
+          $out = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Directory -Filter 'ClinicBackup_*' | Select-Object -First 1
+          foreach ($f in 'com.clinic.cardmanagement\clinic.db','com.clinic.cardmanagement\auth.json','com.clinic.cardmanagement\backups\audit.log','ClinicApp-license.reg','RESTORE.txt') {
+            if (-not (Test-Path (Join-Path $out.FullName $f))) { throw "missing $f" }
+          }
+          Remove-Item -Recurse -Force $data, $out.FullName, 'HKCU:\Software\ClinicApp'
+
       - name: Build installer
         run: npm run tauri build
 
@@ -49,4 +66,5 @@ jobs:
           path: |
             clinic/src-tauri/target/release/bundle/msi/*.msi
             clinic/src-tauri/target/release/bundle/nsis/*.exe
+            tools/windows/pre-upgrade-backup.*
           if-no-files-found: error
