@@ -221,6 +221,18 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
           </button>
         </div>
       )}
+
+      {!canLoadMore && !loadingAll && displayed.length > 0 && (
+        <div className="muted" role="status" style={{ textAlign: "center", padding: "16px 0", fontSize: 13 }}>
+          <strong>End of list</strong> · {displayed.length} {searchResults ? "result" : "patient"}
+          {displayed.length === 1 ? "" : "s"}
+          {searchResults && (
+            <div>
+              Not the right person? Add the father's and grandfather's name, or try a different spelling.
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
