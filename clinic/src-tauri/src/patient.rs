@@ -413,11 +413,36 @@ pub fn get_by_id(conn: &Connection, id: i64) -> Result<Option<Patient>, String> 
     })
 }
 
+/// Max matches the search screen shows. Queries fetch one extra row so the UI
+/// can tell "exactly 100" from "more than 100" and ask the user to narrow down.
+pub const SEARCH_LIMIT: usize = 100;
+const SEARCH_FETCH: usize = SEARCH_LIMIT + 1;
+
 /// Reverse lookup: search active patients by name parts, phone, or card number.
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
+    }
+    // "First Father Grandfather": each word prefix-matches its own name part, in order,
+    // so receptionists can narrow common first names by father's/grandfather's name.
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.len() > 1 {
+        if words.len() > 3 {
+            return Ok(Vec::new());
+        }
+        let p = |i: usize| words.get(i).map(|w| format!("{w}%")).unwrap_or_else(|| "%".into());
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {COLS} FROM patients
+                 WHERE deleted_at IS NULL
+                   AND first_name LIKE ?1 AND father_name LIKE ?2 AND grandfather_name LIKE ?3
+                 ORDER BY card_first, card_sub
+                 LIMIT {SEARCH_FETCH}"
+            ))
+            .map_err(e2s)?;
+        let rows = stmt.query_map(params![p(0), p(1), p(2)], row_to_patient).map_err(e2s)?;
+        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(e2s);
     }
     if q.contains('/') {
         if let Ok((card_first, card_sub)) = parse_card(q) {
@@ -449,7 +474,7 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
                  )
                  ORDER BY CASE WHEN card_first = ?2 AND card_sub = 0 THEN 0 ELSE 1 END,
                           card_first, card_sub
-                 LIMIT 100"
+                 LIMIT {SEARCH_FETCH}"
             ))
             .map_err(e2s)?;
         let rows = stmt
@@ -470,7 +495,7 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
                  OR (card_first || '/' || card_sub) LIKE ?1
              )
              ORDER BY card_first, card_sub
-             LIMIT 100"
+             LIMIT {SEARCH_FETCH}"
         ))
         .map_err(e2s)?;
     let rows = stmt.query_map(params![like], row_to_patient).map_err(e2s)?;
@@ -1010,6 +1035,32 @@ mod tests {
         assert_eq!(search(&conn, "1122").unwrap().len(), 1);
         assert_eq!(search(&conn, &p.card_number).unwrap().len(), 1);
         assert_eq!(search(&conn, "Nonexistent").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_full_name_narrows_by_father_and_grandfather() {
+        let mut conn = crate::db::open_in_memory(&TEST_KEY).unwrap();
+        create(&mut conn, &input("Sara", "Gebre", "Lemma", "0911111111"), "t").unwrap();
+        create(&mut conn, &input("Sara", "Gebre", "Worku", "0922222222"), "t").unwrap();
+        create(&mut conn, &input("Sara", "Kebede", "Lemma", "0933333333"), "t").unwrap();
+
+        assert_eq!(search(&conn, "Sara").unwrap().len(), 3);
+        assert_eq!(search(&conn, "Sara Gebre").unwrap().len(), 2);
+        assert_eq!(search(&conn, "sara gebre lemma").unwrap().len(), 1);
+        assert_eq!(search(&conn, "  Sara   Ge  ").unwrap().len(), 2); // partial, messy spacing
+        assert_eq!(search(&conn, "Gebre Sara").unwrap().len(), 0); // order matters
+        assert_eq!(search(&conn, "Sara Gebre Lemma Extra").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_returns_one_extra_row_past_the_limit_to_signal_more() {
+        let mut conn = crate::db::open_in_memory(&TEST_KEY).unwrap();
+        for i in 0..SEARCH_LIMIT + 5 {
+            let phone = format!("09{:08}", i);
+            create(&mut conn, &input("Lidya", "A", "B", &phone), "t").unwrap();
+        }
+        assert_eq!(search(&conn, "Lidya").unwrap().len(), SEARCH_LIMIT + 1);
+        assert_eq!(search(&conn, "Lidya A").unwrap().len(), SEARCH_LIMIT + 1);
     }
 
     #[test]

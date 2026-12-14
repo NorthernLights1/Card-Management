@@ -72,13 +72,19 @@ compute from the EC DOB the same way.
 
 - **6.1 Home / patient list:** on login, the home screen loads the **first page of
   active patients** (200) in card-number order and shows a live count of the form
-  "X of Y patients". A **Load more** button fetches the next page; the list scales to
+  "X of Y patients". The next page loads **automatically as staff scroll** near the bottom
+  (infinite scroll), with a **Load more** button kept as a fallback; the list scales to
   the clinic's full roster (7 000+) without loading everything up front. Staff can filter
   by **Sex** and **City**; applying either filter — or opening the City dropdown —
   **loads the complete active list** so filtering and the City options cover every patient
   (City dropdown is populated from the real cities in the database). Typing in the search
   box narrows the list to name parts, phone, or card number (search always queries the
-  full database, not just loaded pages). The card number is shown prominently on every row
+  full database, not just loaded pages). **Full-name search:** a query of 2–3 words
+  is read as `First Father Grandfather`, in that order; each word prefix-matches its own
+  name part (`Sara Ge` → Sara, father Gebre…), case-insensitive. Single-word queries keep
+  matching any name part, phone, or card number. Search shows at most **100 matches**;
+  when there are more, the screen says so and asks staff to keep typing to narrow down
+  (never a silent cut-off). The card number is shown prominently on every row
   to support the reverse-lookup use-case.
 - **6.2 Register:** validated form; card number auto-assigned. **Duplicate warning** if
   **either** (first+father+grandfather names match) **or** (phone matches) an existing

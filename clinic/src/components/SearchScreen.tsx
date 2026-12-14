@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Patient, Sex } from "../lib/api";
 import { deletePatient, listPatients, listPatientsPage, searchPatients } from "../lib/api";
 import { displayAge, displayDob, fullName } from "../lib/patientView";
 
 const PAGE_SIZE = 200;
+// Must match SEARCH_LIMIT in src-tauri/src/patient.rs; the backend sends one extra row when there are more.
+const SEARCH_LIMIT = 100;
 
 type Props = {
   onRegister: () => void;
@@ -45,6 +47,20 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
       setLoadingMore(false);
     }
   };
+
+  // Infinite scroll: load the next page when the marker under the list comes into view.
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const canLoadMore = !searchResults && !loadingAll && loadedCount < total;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !canLoadMore || loadingMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => { if (entries[0].isIntersecting) loadMore(); },
+      { rootMargin: "400px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [canLoadMore, loadingMore, loadedCount]);
 
   const loadAllPatients = async () => {
     if (loadingAll || loadedCount >= total) return;
@@ -97,7 +113,8 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
     [allPatients],
   );
 
-  const displayed = (searchResults ?? allPatients).filter((p) => {
+  const searchTruncated = searchResults !== null && searchResults.length > SEARCH_LIMIT;
+  const displayed = (searchResults?.slice(0, SEARCH_LIMIT) ?? allPatients).filter((p) => {
     if (sexFilter && p.sex !== sexFilter) return false;
     if (cityFilter && p.city !== cityFilter) return false;
     return true;
@@ -136,7 +153,7 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search by name, phone, or card number…"
+          placeholder="Search by name (First Father Grandfather), phone, or card number…"
           autoFocus
         />
       </div>
@@ -146,6 +163,8 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
       <div className="patient-count muted" style={{ padding: "4px 0 8px", fontSize: 13 }}>
         {loadingAll
           ? "Loading all patients for filters…"
+          : searchTruncated
+          ? `Showing the first ${SEARCH_LIMIT} matches. There are more. Keep typing (e.g. add the father's name) to narrow down.`
           : searchResults
           ? `${displayed.length} result${displayed.length === 1 ? "" : "s"}`
           : displayed.length < total
@@ -180,8 +199,8 @@ export function SearchScreen({ onRegister, onEdit }: Props) {
         ))
       )}
 
-      {!searchResults && !loadingAll && loadedCount < total && (
-        <div style={{ textAlign: "center", padding: "16px 0" }}>
+      {canLoadMore && (
+        <div ref={sentinelRef} style={{ textAlign: "center", padding: "16px 0" }}>
           <button className="ghost" onClick={loadMore} disabled={loadingMore}>
             {loadingMore ? "Loading…" : `Load more (${total - loadedCount} remaining)`}
           </button>
