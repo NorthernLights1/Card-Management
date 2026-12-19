@@ -6,11 +6,13 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: clinic
@@ -36,6 +38,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Frontend tests
+        run: npx vitest run
+
       - name: Rust tests (incl. Windows-only code)
         run: cargo test --lib
         working-directory: clinic/src-tauri
@@ -57,14 +62,13 @@ jobs:
           }
           Remove-Item -Recurse -Force $data, $out.FullName, 'HKCU:\Software\ClinicApp'
 
-      - name: Build installer
-        run: npm run tauri build
+      # Same script as a local Windows build: fails if WebView2 was not embedded, stages dist-ship\ for the USB.
+      - name: Build and stage installer
+        run: .\build-installer.ps1
+        working-directory: .
 
       - uses: actions/upload-artifact@v4
         with:
           name: clinic-windows-installer
-          path: |
-            clinic/src-tauri/target/release/bundle/msi/*.msi
-            clinic/src-tauri/target/release/bundle/nsis/*.exe
-            tools/windows/pre-upgrade-backup.*
+          path: dist-ship/
           if-no-files-found: error

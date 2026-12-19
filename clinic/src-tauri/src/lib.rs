@@ -2,6 +2,7 @@ mod audit;
 mod auth;
 mod backup;
 mod commands;
+mod crash;
 mod db;
 mod import;
 mod license;
@@ -11,14 +12,18 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // The exe runs without a console on machines nobody can debug live: every
+    // unrecoverable failure must end in a photographable dialog + error.log
+    // entry, never a silent exit.
+    crash::install_panic_hook();
+
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("failed to resolve app data dir");
+            let data_dir = app.path().app_data_dir().map_err(|e| {
+                format!("Could not locate the Windows AppData folder for this user account: {e}")
+            })?;
             app.manage(commands::AppState::new(data_dir));
             Ok(())
         })
@@ -58,7 +63,14 @@ pub fn run() {
             commands::get_device_id,
             commands::get_license_status,
             commands::activate_license,
+            commands::log_frontend_error,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(e) = result {
+        let msg = format!("The app could not start: {e}");
+        crash::log_error("STARTUP", &msg);
+        crash::fatal_error_dialog(&msg);
+        std::process::exit(1);
+    }
 }

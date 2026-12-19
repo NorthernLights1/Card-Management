@@ -8,6 +8,12 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [react()],
 
+  define: {
+    // Stamped into error screens so a photo identifies the build.
+    // @ts-expect-error process is a nodejs global
+    __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "unknown"),
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
