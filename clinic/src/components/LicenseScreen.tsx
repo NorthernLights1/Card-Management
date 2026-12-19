@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { VersionInfo } from "./VersionInfo";
 import { activateLicense, getDeviceId } from "../lib/api";
 
 type Props = {
@@ -83,6 +84,10 @@ export function LicenseScreen({ onActivated }: Props) {
         >
           {busy ? "Activating…" : "Activate"}
         </button>
+
+        <div style={{ marginTop: 20, paddingTop: 12, borderTop: "1px solid var(--line, #e5e7eb)" }}>
+          <VersionInfo />
+        </div>
       </div>
     </div>
   );

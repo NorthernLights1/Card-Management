@@ -1,0 +1,74 @@
+# Build, test and package on real Windows: the license (registry, motherboard serial)
+# and USB-backup code is #[cfg(windows)] and never compiles on Linux dev machines.
+name: Windows build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: clinic
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clinic/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clinic/src-tauri
+
+      # SQLCipher's vendored OpenSSL needs NASM; Strawberry Perl is preinstalled on the runner.
+      - name: Install NASM
+        run: choco install nasm -y --no-progress && echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+        shell: pwsh
+
+      - run: npm ci
+
+      - name: Frontend tests
+        run: npx vitest run
+
+      - name: Rust tests (incl. Windows-only code)
+        run: cargo test --lib
+        working-directory: clinic/src-tauri
+
+      - name: Test pre-upgrade backup script
+        shell: pwsh
+        working-directory: .
+        run: |
+          $data = Join-Path $env:APPDATA 'com.clinic.cardmanagement'
+          New-Item -ItemType Directory -Force -Path (Join-Path $data 'backups') | Out-Null
+          'db' | Set-Content (Join-Path $data 'clinic.db'); '{}' | Set-Content (Join-Path $data 'auth.json')
+          'log' | Set-Content (Join-Path $data 'backups\audit.log')
+          New-Item -Force -Path 'HKCU:\Software\ClinicApp' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/windows/pre-upgrade-backup.ps1 -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "script exited $LASTEXITCODE" }
+          $out = Get-ChildItem ([Environment]::GetFolderPath('Desktop')) -Directory -Filter 'ClinicBackup_*' | Select-Object -First 1
+          foreach ($f in 'com.clinic.cardmanagement\clinic.db','com.clinic.cardmanagement\auth.json','com.clinic.cardmanagement\backups\audit.log','ClinicApp-license.reg','RESTORE.txt') {
+            if (-not (Test-Path (Join-Path $out.FullName $f))) { throw "missing $f" }
+          }
+          Remove-Item -Recurse -Force $data, $out.FullName, 'HKCU:\Software\ClinicApp'
+
+      # Same script as a local Windows build: fails if WebView2 was not embedded, stages dist-ship\ for the USB.
+      - name: Build and stage installer
+        run: .\build-installer.ps1
+        working-directory: .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clinic-windows-installer
+          path: dist-ship/
+          if-no-files-found: error

@@ -413,11 +413,43 @@ pub fn get_by_id(conn: &Connection, id: i64) -> Result<Option<Patient>, String> 
     })
 }
 
-/// Reverse lookup: search active patients by name parts, phone, or card number.
+/// Search page size. Each page fetches one extra row so the UI knows whether to
+/// load another page when the user scrolls (infinite scroll over search results).
+pub const SEARCH_LIMIT: usize = 100;
+const SEARCH_FETCH: usize = SEARCH_LIMIT + 1;
+
+/// Reverse lookup, first page. See [`search_page`].
 pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
+    search_page(conn, query, 0)
+}
+
+/// Reverse lookup: search active patients by name parts, phone, or card number.
+/// Returns up to SEARCH_LIMIT + 1 rows starting at `offset`; ordering is stable
+/// across pages for the same query.
+pub fn search_page(conn: &Connection, query: &str, offset: usize) -> Result<Vec<Patient>, String> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
+    }
+    // "First Father Grandfather": each word prefix-matches its own name part, in order,
+    // so receptionists can narrow common first names by father's/grandfather's name.
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.len() > 1 {
+        if words.len() > 3 {
+            return Ok(Vec::new());
+        }
+        let p = |i: usize| words.get(i).map(|w| format!("{w}%")).unwrap_or_else(|| "%".into());
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {COLS} FROM patients
+                 WHERE deleted_at IS NULL
+                   AND first_name LIKE ?1 AND father_name LIKE ?2 AND grandfather_name LIKE ?3
+                 ORDER BY card_first, card_sub
+                 LIMIT {SEARCH_FETCH} OFFSET {offset}"
+            ))
+            .map_err(e2s)?;
+        let rows = stmt.query_map(params![p(0), p(1), p(2)], row_to_patient).map_err(e2s)?;
+        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(e2s);
     }
     if q.contains('/') {
         if let Ok((card_first, card_sub)) = parse_card(q) {
@@ -433,11 +465,25 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
                 .optional()
                 .map_err(e2s)?;
             if let Some(patient) = exact {
-                return Ok(vec![patient]);
+                return Ok(if offset == 0 { vec![patient] } else { Vec::new() });
             }
         }
     }
-    if let Ok((card_first, 0)) = parse_card(q) {
+    // Exact visible plain card (e.g. "6046") → that card first, then other matches.
+    // Decided by a direct lookup (not by scanning one page) so every page agrees.
+    let exact_plain_card = match parse_card(q) {
+        Ok((card_first, 0)) if q == card_first.to_string() => conn
+            .query_row(
+                "SELECT 1 FROM patients WHERE deleted_at IS NULL AND card_first = ?1 AND card_sub = 0",
+                params![card_first],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(e2s)?
+            .map(|_| card_first),
+        _ => None,
+    };
+    if let Some(card_first) = exact_plain_card {
         let like = format!("%{q}%");
         let mut stmt = conn
             .prepare(&format!(
@@ -449,16 +495,13 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
                  )
                  ORDER BY CASE WHEN card_first = ?2 AND card_sub = 0 THEN 0 ELSE 1 END,
                           card_first, card_sub
-                 LIMIT 100"
+                 LIMIT {SEARCH_FETCH} OFFSET {offset}"
             ))
             .map_err(e2s)?;
         let rows = stmt
             .query_map(params![like, card_first], row_to_patient)
             .map_err(e2s)?;
-        let patients = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(e2s)?;
-        if patients.iter().any(|p| p.card_number == q) {
-            return Ok(patients);
-        }
+        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(e2s);
     }
     let like = format!("%{q}%");
     let mut stmt = conn
@@ -470,7 +513,7 @@ pub fn search(conn: &Connection, query: &str) -> Result<Vec<Patient>, String> {
                  OR (card_first || '/' || card_sub) LIKE ?1
              )
              ORDER BY card_first, card_sub
-             LIMIT 100"
+             LIMIT {SEARCH_FETCH} OFFSET {offset}"
         ))
         .map_err(e2s)?;
     let rows = stmt.query_map(params![like], row_to_patient).map_err(e2s)?;
@@ -1010,6 +1053,53 @@ mod tests {
         assert_eq!(search(&conn, "1122").unwrap().len(), 1);
         assert_eq!(search(&conn, &p.card_number).unwrap().len(), 1);
         assert_eq!(search(&conn, "Nonexistent").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_full_name_narrows_by_father_and_grandfather() {
+        let mut conn = crate::db::open_in_memory(&TEST_KEY).unwrap();
+        create(&mut conn, &input("Sara", "Gebre", "Lemma", "0911111111"), "t").unwrap();
+        create(&mut conn, &input("Sara", "Gebre", "Worku", "0922222222"), "t").unwrap();
+        create(&mut conn, &input("Sara", "Kebede", "Lemma", "0933333333"), "t").unwrap();
+
+        assert_eq!(search(&conn, "Sara").unwrap().len(), 3);
+        assert_eq!(search(&conn, "Sara Gebre").unwrap().len(), 2);
+        assert_eq!(search(&conn, "sara gebre lemma").unwrap().len(), 1);
+        assert_eq!(search(&conn, "  Sara   Ge  ").unwrap().len(), 2); // partial, messy spacing
+        assert_eq!(search(&conn, "Gebre Sara").unwrap().len(), 0); // order matters
+        assert_eq!(search(&conn, "Sara Gebre Lemma Extra").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_pages_cover_every_match_once_in_stable_order() {
+        let mut conn = crate::db::open_in_memory(&TEST_KEY).unwrap();
+        let n = SEARCH_LIMIT * 2 + 5;
+        for i in 0..n {
+            let phone = format!("09{:08}", i);
+            create(&mut conn, &input("Lidya", "A", "B", &phone), "t").unwrap();
+        }
+        // Walk pages the way the UI does: keep the first SEARCH_LIMIT, extra row = "more".
+        let walk = |q: &str| {
+            let mut ids = Vec::new();
+            loop {
+                let page = search_page(&conn, q, ids.len()).unwrap();
+                let more = page.len() > SEARCH_LIMIT;
+                ids.extend(page.iter().take(SEARCH_LIMIT).map(|p| p.id));
+                if !more { break ids; }
+            }
+        };
+        for q in ["Lidya", "Lidya A", "1"] {
+            let ids = walk(q);
+            let unique: std::collections::HashSet<_> = ids.iter().collect();
+            assert_eq!(unique.len(), ids.len(), "no duplicates for {q:?}");
+            if q != "1" {
+                assert_eq!(ids.len(), n, "every match reached for {q:?}");
+            }
+        }
+        // Exact plain card stays first on page 1 and never reappears later.
+        let first = &search_page(&conn, "1", 0).unwrap()[0];
+        assert_eq!(first.card_number, "1");
+        assert!(search_page(&conn, "1", SEARCH_LIMIT).unwrap().iter().all(|p| p.id != first.id));
     }
 
     #[test]

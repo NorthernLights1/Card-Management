@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { VersionInfo } from "./VersionInfo";
 import type { LicenseStatus, Role, UserInfo } from "../lib/api";
 import {
   activateLicense,
@@ -190,6 +191,11 @@ export function SettingsScreen({ user, onBack, licenseStatus, onLicenseActivated
             {deviceIdCopied ? "Copied!" : "Copy"}
           </button>
         </div>
+      </div>
+
+      <div className="form-card" style={{ marginTop: 16 }}>
+        <div className="section-title">About this version</div>
+        <VersionInfo />
       </div>
 
       {showChangePassword && (

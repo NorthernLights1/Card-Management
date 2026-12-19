@@ -27,6 +27,11 @@ npm run tauri build   # production installer → src-tauri/target/release/bundle
 **Build prerequisites:** Rust (stable), Node 18+, Perl + NASM (required by
 SQLCipher's vendored OpenSSL), Visual Studio C++ build tools.
 
+**Shipping to an offline clinic PC:** run `build-installer.ps1` (repo root) on a
+Windows machine — it builds a fully self-contained installer (WebView2 embedded,
+static CRT, upgrade-safe over old installs) and stages a USB-ready `dist-ship\`
+folder. See [`SHIPPING.md`](SHIPPING.md).
+
 ## Project layout
 
 ```
